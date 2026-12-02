@@ -23,6 +23,12 @@ services:
       MUX_ENABLED: ${MUX_ENABLED:-true}
       MUX_DEFAUT: ${MUX_DEFAUT:-FTP}
       MUX_DELAI: ${MUX_DELAI:-2.0}
+      TIMEOUT_CLIENT: ${TIMEOUT_CLIENT:-30}
+      MAX_CONNEXIONS_PAR_IP: ${MAX_CONNEXIONS_PAR_IP:-50}
+      FTP_PASV_PORTS: 30000-30009
+      FTP_PASV_ADRESSE: ${FTP_PASV_ADRESSE:-}
+      SSH_HOST_KEY: /var/lib/honeypot/ssh_host_rsa_key
+      SSH_BANNIERE: ${SSH_BANNIERE:-SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.6}
     # hôte:conteneur -> le trafic des ports "réels" (21, 22, 80...) est redirigé vers les hauts ports du conteneur
     ports:
       - "${HOST_PORT_HTTP:-80}:${PORT_HTTP:-8080}"
@@ -37,9 +43,13 @@ services:
       - "${HOST_PORT_RDP:-3389}:${PORT_RDP:-3389}"
       - "${HOST_PORT_POSTGRESQL:-5432}:${PORT_POSTGRESQL:-5432}"
       - "${HOST_PORT_MUX:-9000}:${PORT_MUX:-9000}"
+      # ports de données du mode passif FTP (capture des fichiers uploadés)
+      - "30000-30009:30000-30009"
     # les logs du conteneur arrivent dans ./logs sur la machine hôte
     volumes:
       - ./logs:/var/log/honeypot
+      # clé d'hôte SSH persistante (sinon elle changerait à chaque redémarrage)
+      - ./data:/var/lib/honeypot
     # durcissement : le honeypot est exposé à des attaquants, on limite ce que le conteneur peut faire
     read_only: true
     tmpfs:

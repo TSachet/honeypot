@@ -1,6 +1,7 @@
 # Dépendances du projet
-paramiko==3.4.0
+paramiko==4.0.0
 python-dotenv>=1.0.0
 
 # Tests (voir tests/ et .github/workflows/ci.yml)
 pytest>=7.4
+pymysql>=1.1   # vrai client MySQL utilisé par les tests d'intégration

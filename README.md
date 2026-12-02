@@ -20,8 +20,9 @@ docker compose down                 # arrêt
 ```
 
 > [!NOTE]
-> Sur Linux, le dossier `./logs` doit être modifiable par l'utilisateur du conteneur (uid 1000) :
-> `mkdir -p logs && sudo chown 1000:1000 logs`.
+> Sur Linux, les dossiers `./logs` et `./data` (clé d'hôte SSH) doivent être modifiables par l'utilisateur du conteneur (uid 1000) :
+> `mkdir -p logs data && sudo chown 1000:1000 logs data`.
+> Pour que l'upload FTP (mode passif) fonctionne depuis Internet, renseigner `FTP_PASV_ADRESSE` (IP publique) dans `.env`.
 > Les ports 22, 21, 80... doivent être libres sur l'hôte (sinon modifier `HOST_PORT_*` dans `.env`,
 > par exemple déplacer le vrai sshd sur un autre port).
 
@@ -38,15 +39,26 @@ python -m src.main
 
 | Service | Port conteneur / local | Port hôte (Docker) | Interaction |
 |---|---|---|---|
-| HTTP (faux WordPress, `.env` leurre) | 8080 | 80 | moyenne |
-| SSH (accepte tout mot de passe, shell simulé) | 2222 | 22 | moyenne |
-| FTP | 2121 | 21 | moyenne |
-| Redis | 6379 | 6379 | moyenne |
-| MySQL (handshake 5.7) | 3306 | 3306 | moyenne |
+| HTTP (faux WordPress, `.env` leurre, en-têtes + corps POST capturés) | 8080 | 80 | moyenne |
+| SSH (accepte tout mot de passe, shell simulé avec écho, `ssh hôte 'cmd'`) | 2222 | 22 | moyenne |
+| FTP (identifiants, upload capturé : taille + SHA-256) | 2121 + 30000-30009 (passif) | 21 + 30000-30009 | moyenne |
+| Redis (protocole RESP) | 6379 | 6379 | moyenne |
+| MySQL (handshake 5.7 conforme, login décodé) | 3306 | 3306 | moyenne |
 | Telnet / SMTP / POP3 / LDAP / RDP / PostgreSQL | 2323 / 2525 / 1110 / 3890 / 3389 / 5432 | 23 / 25 / 110 / 389 / 3389 / 5432 | faible (bannière + capture) |
 | **Multiplexeur (payload detection)** | 9000 | 9000 | détecte puis aiguille |
 
 Tous les ports sont configurables via `.env` (voir [.env.example](.env.example)).
+
+## Protections
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `TIMEOUT_CLIENT` | 30 | un client inactif est coupé après ce délai (secondes) |
+| `MAX_CONNEXIONS_PAR_IP` | 50 | connexions simultanées max par IP (contre l'épuisement des threads) |
+| `SSH_HOST_KEY` | `data/ssh_host_rsa_key` | clé d'hôte SSH créée au 1er lancement puis réutilisée |
+| `SSH_BANNIERE` | `SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.6` | bannière annoncée (masque paramiko) |
+
+Au démarrage, si un port ne peut pas être ouvert, le programme affiche lequel et s'arrête (code 1).
 
 ## Payload detection (multiplexeur)
 
@@ -82,6 +94,14 @@ docker compose up -d --build
 HONEYPOT_EXTERNAL=1 pytest tests/test_integration.py -v   # attaque le honeypot Docker via les ports publiés
 ```
 
+Campagne d'attaques « boîte noire » (27 scénarios avec de vrais clients : ssh interactif, ftplib, pymysql, fuzzing,
+connexions inactives…) contre une instance lancée en local avec `BIND_HOST=127.0.0.1` et `TIMEOUT_CLIENT=5` :
+
+```bash
+python -m src.main                       # terminal 1
+python tests/campagne_attaques.py        # terminal 2 -> résumé + logs/resultats_campagne.json
+```
+
 La CI GitHub Actions (`.github/workflows/ci.yml`) lance `pytest` à chaque push et vérifie le build Docker.
 
 ## Arborescence
@@ -91,7 +111,7 @@ La CI GitHub Actions (`.github/workflows/ci.yml`) lance `pytest` à chaque push 
 │   ├── main.py                    # point d'entrée (python -m src.main)
 │   ├── core/                      # config, logs, payload detector, multiplexeur
 │   └── services/                  # leurres FTP / HTTP / MySQL / Redis / SSH / génériques
-├── tests/                         # test_unitaires.py, test_integration.py
+├── tests/                         # test_unitaires.py, test_integration.py, campagne_attaques.py
 ├── docs/                          # suivi_projet.md, Plan_Action_Honeypot.md, perspectives.md
 ├── logs/                          # events.jsonl (ignoré par git)
 ├── Dockerfile · docker-compose.yml · .env.example · requirements.txt

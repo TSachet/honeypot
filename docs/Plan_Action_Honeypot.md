@@ -32,7 +32,7 @@ Arborescence cible réalisée dans ce dépôt (voir [README.md](../README.md)) :
 * [x] `test_unitaires.py` (format JSON des logs, config, détecteur de payload).
 * [x] `test_integration.py` (ftplib, paramiko, HTTP, Redis, MySQL, multiplexeur) avec `assert` sur `events.jsonl`.
 * [x] CI GitHub Actions (`pytest` + build Docker).
-* Résultat local : 36 tests passés.
+* Résultat local : 54 tests passés (02/12/2026), campagne d'attaques `tests/campagne_attaques.py` : 27/27.
 
 ## Payload detection (inspiré de Honeytrap)
 

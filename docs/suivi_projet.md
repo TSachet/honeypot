@@ -57,3 +57,20 @@
 **Payload detection :** `detecteur_payload.py` + `multiplexeur.py` (port unique 9000, détection par les premiers octets, inspiré de Honeytrap).
 
 **À faire :** mettre à jour le schéma d'architecture (diagramme_archi.jpg), tester `docker compose up` sur une machine avec Docker lancé, préparer la soutenance.
+
+
+
+##### **02/12/2026 :**
+
+**Campagne de tests « boîte noire »** (`tests/campagne_attaques.py`, 27 scénarios avec de vrais clients) : 7 OK, 12 constats, 7 échecs sur la version du 23/10.
+
+**Corrections :**
+- **Socle commun** `src/core/serveur.py` : timeout d'inactivité (`TIMEOUT_CLIENT`), limite de connexions par IP (`MAX_CONNEXIONS_PAR_IP`), file d'attente 128, vérification réelle du démarrage (arrêt si un port est occupé, `SO_EXCLUSIVEADDRUSE` sous Windows).
+- **HTTP** : lecture complète des en-têtes + corps (`Content-Length`), en-têtes et User-Agent journalisés, réponses avec `Content-Length`, fausse clé AWS au format réaliste.
+- **SSH** : tampon de ligne avec écho / retour arrière / Ctrl+C, support de `ssh hôte 'commande'` (exec), bannière OpenSSH, clé d'hôte persistante (`SSH_HOST_KEY`), tentatives par clé publique journalisées, paramiko 4.0.0.
+- **FTP** : identifiant journalisé avec le mot de passe, 530 avant login, lecture ligne par ligne, mode passif réel (`FTP_PASV_PORTS`) qui capture les fichiers uploadés (taille + SHA-256).
+- **Redis** : décodage RESP, commande journalisée avec sa casse d'origine, réponse selon le premier mot.
+- **MySQL** : handshake v10 conforme (les vrais clients envoient enfin leur login), utilisateur / hash / base décodés, erreur 1045.
+- **Génériques** : bannières en octets (RDP corrigé), message PostgreSQL bien formé, pas de texte sur les protocoles binaires, journalisation même en cas de timeout, marqueur `connexion_vide`.
+
+**Tests :** 54 tests pytest (18 nouveaux de non-régression) ; campagne d'attaques : 27/27 OK.
