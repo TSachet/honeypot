@@ -1,42 +1,91 @@
-import socket
-import threading
+import os
+import struct
+
 from src.core.gestionnaire_logs import enregistrer_attaque
+from src.core.serveur import demarrer_serveur
+
+VERSION = b"5.7.40-log"
+
+#capacités annoncées : protocol_41, secure_connection, plugin_auth, connect_with_db... (sans SSL)
+CAPACITES = 0x0008F7DF & ~0x0800
+
+
+def paquet(sequence, contenu):
+    """Paquet MySQL : longueur sur 3 octets (little endian) + numéro de séquence + contenu."""
+    return struct.pack("<I", len(contenu))[:3] + bytes([sequence]) + contenu
+
+
+def construire_handshake(thread_id=None, sel=None):
+    """Handshake v10 d'un vrai MySQL 5.7 (avant : longueur annoncée 74 pour 48 octets réels, les vrais clients restaient bloqués)."""
+    thread_id = thread_id if thread_id is not None else struct.unpack("<I", os.urandom(4))[0] & 0xFFFF
+    #sel de 20 octets sans octet nul
+    sel = sel or bytes((b % 94) + 33 for b in os.urandom(20))
+    contenu = (
+        b"\x0a" + VERSION + b"\x00"
+        + struct.pack("<I", thread_id)
+        + sel[:8] + b"\x00"
+        + struct.pack("<H", CAPACITES & 0xFFFF)
+        + b"\x21"  #utf8_general_ci
+        + struct.pack("<H", 0x0002)  #status : autocommit
+        + struct.pack("<H", CAPACITES >> 16)
+        + bytes([21])
+        + b"\x00" * 10
+        + sel[8:20] + b"\x00"
+        + b"mysql_native_password\x00"
+    )
+    return paquet(0, contenu)
+
+
+def construire_erreur_acces(utilisateur, ip, sequence=2):
+    message = f"Access denied for user '{utilisateur}'@'{ip}' (using password: YES)".encode()
+    return paquet(sequence, b"\xff" + struct.pack("<H", 1045) + b"#28000" + message)
+
+
+def analyser_login(donnees):
+    """Extrait utilisateur, hash du mot de passe et base demandée du paquet HandshakeResponse41 (tolère les paquets tronqués)."""
+    infos = {}
+    try:
+        contenu = donnees[4:]
+        capacites = struct.unpack("<I", contenu[0:4])[0]
+        position = 32  #capacités(4) + taille max(4) + charset(1) + réservé(23)
+        fin = contenu.index(b"\x00", position)
+        infos["utilisateur"] = contenu[position:fin].decode("utf-8", errors="replace")
+        position = fin + 1
+        if capacites & 0x8000:  #secure_connection : longueur sur 1 octet
+            longueur = contenu[position]
+            infos["hash_mot_de_passe"] = contenu[position + 1:position + 1 + longueur].hex()
+            position += 1 + longueur
+        if capacites & 0x0008 and position < len(contenu):  #connect_with_db
+            fin = contenu.index(b"\x00", position)
+            infos["base"] = contenu[position:fin].decode("utf-8", errors="replace")
+    except (ValueError, IndexError, struct.error):
+        pass
+    return infos
+
 
 def traiter_client_mysql(client_socket, adresse_client):
     try:
-        #on donne le paquet binaire officiel pour faire croire à un vrai serveur mysql
-        greeting = b"\x4a\x00\x00\x00\x0a\x35\x2e\x37\x2e\x34\x30\x2d\x6c\x6f\x67\x00\x01\x00\x00\x00\x4a\x5b\x2a\x3a\x00\xff\xff\x08\x02\x00\xff\xc1\x15\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
-        client_socket.sendall(greeting)
+        client_socket.sendall(construire_handshake())
 
-        #on attend le retour de l'attaquant qui contient ses identifiants de connexion
-        donnees = client_socket.recv(1024)
+        donnees = client_socket.recv(4096)
         if donnees:
-            #on extrait tout en hexa car le pseudo est souvent lisible au milieu des octets bruts
+            infos = analyser_login(donnees)
+            #on garde aussi tout en hexa pour analyse
+            infos["charge_utile_hex"] = donnees.hex()
             enregistrer_attaque(
                 protocole="MYSQL_AUTH",
                 ip_source=adresse_client[0],
                 port_source=adresse_client[1],
-                donnees={"charge_utile_hex": donnees.hex()}
+                donnees=infos,
             )
-            
-            #on lui répond avec le paquet d'erreur officiel d'accès refusé pour clore l'échange proprement
-            erreur_denied = b"\x23\x00\x00\x02\xff\x15\x04\x28\x32\x38\x30\x30\x30\x41\x63\x63\x65\x73\x73\x20\x64\x65\x6e\x69\x65\x64"
-            client_socket.sendall(erreur_denied)
-            
+            sequence = (donnees[3] + 1) % 256 if len(donnees) > 3 else 2
+            client_socket.sendall(construire_erreur_acces(infos.get("utilisateur", ""), adresse_client[0], sequence))
+
     except Exception:
         pass
     finally:
-        #on oublie pas de déconnecter le socket pour libérer le système
         client_socket.close()
 
-def demarrer_honeypot_mysql(hote="0.0.0.0", port=3306):
-    serveur = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    serveur.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    serveur.bind((hote, port))
-    serveur.listen(5)
-    print(f"[+] Honeypot MYSQL en écoute sur le port {port}...", flush=True)
 
-    while True:
-        client, adresse = serveur.accept()
-        #on envoie l'attaquant dans un fil d'exécution séparé pour rester dispo
-        threading.Thread(target=traiter_client_mysql, args=(client, adresse), daemon=True).start()
+def demarrer_honeypot_mysql(hote="0.0.0.0", port=3306):
+    demarrer_serveur("MYSQL", hote, port, traiter_client_mysql, f"[+] Honeypot MYSQL en écoute sur le port {port}...")

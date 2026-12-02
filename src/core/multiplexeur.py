@@ -9,10 +9,10 @@ n'envoient rien avant la bannière. Si le client reste muet, on bascule sur un
 service par défaut (variable MUX_DEFAUT, FTP par défaut).
 """
 import socket
-import threading
 
 from src.core.detecteur_payload import detecter_protocole
 from src.core.gestionnaire_logs import enregistrer_attaque
+from src.core.serveur import demarrer_serveur, timeout_client
 
 #nombre d'octets inspectés pour la détection
 TAILLE_PEEK = 512
@@ -21,7 +21,6 @@ TAILLE_PEEK = 512
 def traiter_client_brut(client_socket, adresse_client, nom_protocole="INCONNU"):
     #leurre de dernier recours : protocole non reconnu, on capture simplement ce qui arrive
     try:
-        client_socket.settimeout(5)
         donnees = client_socket.recv(1024)
         if donnees:
             enregistrer_attaque(
@@ -45,8 +44,8 @@ def aiguiller_client(client_socket, adresse_client, handlers, defaut, delai_dete
             apercu = client_socket.recv(TAILLE_PEEK, socket.MSG_PEEK)
         except socket.timeout:
             apercu = b""
-        #on remet le socket en mode bloquant pour les handlers
-        client_socket.settimeout(None)
+        #on remet le timeout normal d'inactivité pour les handlers
+        client_socket.settimeout(timeout_client())
 
         detecte = detecter_protocole(apercu)
         if detecte:
@@ -82,17 +81,8 @@ def demarrer_multiplexeur(handlers, hote="0.0.0.0", port=9000, defaut="FTP", del
 
     handlers : dict {"HTTP": fonction(client, adresse), ...}
     """
-    serveur = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    serveur.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    serveur.bind((hote, port))
-    serveur.listen(50)
-    print(f"[+] Multiplexeur (payload detection) en écoute sur le port {port}...", flush=True)
-
-    while True:
-        client, adresse = serveur.accept()
-        #la détection peut durer jusqu'au délai : on la fait dans un thread pour ne pas bloquer accept()
-        threading.Thread(
-            target=aiguiller_client,
-            args=(client, adresse, handlers, defaut, delai_detection),
-            daemon=True,
-        ).start()
+    demarrer_serveur(
+        "MUX", hote, port,
+        lambda client, adresse: aiguiller_client(client, adresse, handlers, defaut, delai_detection),
+        f"[+] Multiplexeur (payload detection) en écoute sur le port {port}...",
+    )

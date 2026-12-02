@@ -21,6 +21,9 @@ logs/*
 *.jsonl
 *.log
 
+# Clé d'hôte SSH générée au 1er lancement (secret propre à chaque installation)
+data/
+
 # IDE / OS
 .vscode/
 .idea/
